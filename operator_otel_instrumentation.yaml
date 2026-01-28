@@ -1,0 +1,18 @@
+apiVersion: opentelemetry.io/v1alpha1
+kind: Instrumentation
+metadata:
+  name: flight-service-instrumentation
+spec:
+  exporter:
+    endpoint: "http://my-collector-collector:4318"
+  propagators:
+    - tracecontext
+    - baggage
+  sampler:
+    type: parentbased_traceidratio
+    argument: "1"
+  env:
+    - name: OTEL_PYTHON_LOG_LEVEL
+      value: "DEBUG"
+    - name: OTEL_PYTHON_DISABLE_LOGGING
+      value: "false"

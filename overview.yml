@@ -1,0 +1,227 @@
+
+1. what is observability ?
+   Observability is understing system from the outside by asking qustions or basd on th telemetry logs you've collected about the system without know its internals.
+   Obsrvability is understanding the internal state of applications by analyzing it's telmetry data ( logs, metrics and traces)
+2. open telemetry  signals / observability core componentss
+   1. Metrics
+   2. Logs
+   3. Traces
+   4. Baggage: Tags that goes along with the traces like the user location, e.tc.
+   5. Profiling (BETA feature): Looking into the application while it runs to see how much rsource each line is consumming
+
+3. telemetry pipeline steps
+    1. Instrument
+    2. Collecte
+    3. Export
+
+4. what is OpenTelemetry ?
+    
+    This is an opensource observability platform for collecting, instrumenting, and exporting  telemetry data( logs, traces and metrics from any system or language)
+    
+    This is a standard for collecting and exporting telemetry data from sources (VMs, k8s) to different obsrvability backends (
+    jaeger, zipskin, prometheus, vendor backend) 
+
+    Short form: OTel
+
+5. why OpenTelemetry ?
+   1. Vendor/platform/stack agnostics. it can seemlessly intgrstes into any application, existing vendor 
+   telemetry agent and different platforms
+   2. It can Export telemetry data to anywhere
+   3. It  can EXport tlemetry data to different source at the same time
+
+6. Core Structure of the OTel specification
+   
+   1. API and SDK
+   2. Semantic Conventations
+   3. OTLP protocol
+   4. Context propagation
+   5. instrumentation Guidlines
+
+
+7. types of instrumentation
+   
+   1. Manual instrument
+   2. Library-based instrumentation
+   3. Auto-Instrumentation/ zero code instrumentation
+      - techniques of zero instrumentation: 
+         1. monkey patching  ( python)
+         2. bytecode manipulation (java, .net)
+         3. OpenTelemetry eBF
+      - OpenTelemetry capability installed at runtime
+        1. Opentelemetry API 
+        2. OpenTelemetry SDK 
+      
+      - what get automatically instrumented
+        1. http clients
+        2. messaging systems
+        3. DB clients
+
+      - config options
+        1. env
+        2. system properties
+        3. startup arguments
+
+      - config settings
+        1. service name
+        2. exporter
+        3. propagator
+        4. resource attributes
+
+8. install OTel on VM.
+
+    pip install \
+      opentelemetry-api \
+      opentelemetry-sdk \
+      opentelemetry-exporter-otlp \
+      opentelemetry-instrumentation-flask \
+      opentelemetry-instrumentation-requests \
+      opentelemetry-distro
+
+    opentelemetry-bootstrap -a install
+
+
+    export OTEL_PYTHON_AUTO_INSTRUMENTATION_ENABLED=true
+    export OTEL_EXPORTER_OTLP_INSECURE=true
+    export OTEL_TRACES_SAMPLER=always_on
+
+    opentelemetry-instrument \
+      --traces_exporter console,otlp \
+    --metrics_exporter console \
+      --exporter_otlp_endpoint=localhost:4317 \
+      --service_name=frontend-service \
+      python3 app.py
+
+9. Install OTel in k8s
+   
+
+  k8s- host dynamic workloads. pods are ephemeral and so obsrvability must be to follow through pod
+  life and beyound with the neccesary tags
+
+  - opentelemetry operator installs -- auto instrumetation and collector --> uses collector k8s resource
+  - opentelemetry stack is injected into the pods  
+  - Custom Resource controls what is injected  --> uses instrumentation  k8s resource
+
+  - k8s receivers
+    1. k8s attributes -- enrichment
+    2. kubeletstats -- resource usage
+    3. filelog  -- logs
+    4. cluster receiver -- cluster and events
+    5. objects receiver --  ""
+    6. prometheus and host metrics  -- metrics
+    7. OTLP -- app telemetry
+
+  - collector deployment model
+    1. daemonset
+    2. deployment
+    3. sidecar -- per specific pod isolation
+    4. statefulset -- per pod isolation
+
+
+  - deploy open telemetry collector 
+
+    1: add collector repo
+          helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
+
+    2:  write the values
+          helm show values open-telemetry/opentelemetry-collector > collector_values.yaml
+
+    3: modify the values file and install the collector
+          helm install otel-collector open-telemetry/opentelemetry-collector --values collector_values.yaml
+
+    4: configure app to send trace to the collector:
+          Add an environment variable named COLLECTOR_IP to the application container that contains the IP address of the node
+          where the pod is running.
+
+    5: add jaeger exporter and update the revision
+
+        helm upgrade otel-collector open-telemetry/opentelemetry-collector -f collector_values.yaml
+
+  - deploy operator --> Auto instrumentation
+
+    1: add the repo
+       helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
+
+    2. get the values and modify accordingly
+
+       helm show values open-telemetry/opentelemetry-operator  > values.yaml && cat values.yaml
+       helm upgrade  my-opentelemetry-operator open-telemetry/opentelemetry-operator -f values.yaml
+
+    3. deploy collector --
+
+        apiVersion: opentelemetry.io/v1beta1
+        kind: OpenTelemetryCollector
+        metadata:
+          name: my-collector
+        spec:
+          mode: daemonset
+          config:
+            receivers:
+              otlp:
+                protocols:
+                  grpc:
+                    endpoint: 0.0.0.0:4317
+                  http:
+                    endpoint: 0.0.0.0:4318
+
+            exporters:
+              debug:
+                verbosity: detailed
+              otlp/jaeger:
+                endpoint: jaeger.default.svc.cluster.local:4317
+                tls:
+                  insecure: true
+
+            service:
+              pipelines:
+                traces:
+                  receivers: [otlp]
+                  exporters: [debug, otlp/jaeger]
+
+    4. deploy instrumentation --
+        apiVersion: opentelemetry.io/v1alpha1
+        kind: Instrumentation
+        metadata:
+          name: flight-service-instrumentation
+        spec:
+          exporter:
+            endpoint: "http://my-collector-collector:4318"
+          propagators:
+            - tracecontext
+            - baggage
+          sampler:
+            type: parentbased_traceidratio
+            argument: "1"
+          env:
+            - name: OTEL_PYTHON_LOG_LEVEL
+              value: "DEBUG"
+            - name: OTEL_PYTHON_DISABLE_LOGGING
+              value: "false"
+
+    5. Add anotation to auto instrument application based on the stack
+        
+
+
+10. SLIs and SLOs wth Opentelemetry
+    
+    1. availability SLIs
+    2. latency SLIs = ( requst below latency threshold / total requests ) * 100
+    3. Error SLIs = ( failed requests / total requests) * 100
+    4. Throughput SLIs
+    5. Saturstion SLIs = 
+    6. success rate = (good event/ bad event) * 100
+
+
+    - decision follow
+      user experience --> SLI --> SLO --> ( SLA, Alerts and automation(make decision) )
+
+    - OTel signals that supports SLIs
+      1. metrics -> counts, histogram, sums
+      2. traces --> span duration and status
+      3. logs --> supplemetry logs
+
+
+
+
+
+
+
